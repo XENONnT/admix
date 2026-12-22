@@ -12,13 +12,13 @@ jobs:
     steps:
       # Setup steps
       - name: Setup python
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.8'
+          python-version: '3.11'
       - name: Checkout repo
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
       - name: Install dependencies
-        run: pip install wheel
+        run: pip install setuptools wheel
       - name: Build package
         run: python setup.py sdist bdist_wheel
       # Do the publish
