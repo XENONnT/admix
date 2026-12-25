@@ -24,7 +24,7 @@ def CheckAdmix():
 
         # Getting the most updated status of processes
         for process in psutil.process_iter(['pid', 'name', 'cmdline']):
-            for command in process.info['cmdline']:
+            for command in process.info['cmdline'] or []:
                 if 'admix-upload-manager' in command:
                     process_is_running = True
                     already_sent_alarm = False
