@@ -129,6 +129,153 @@ class Fix():
 
         # check from the name if the rule is already tarballed
         tar_suffix = did.split('.')[-1]
+        if tar_suffix == "tarballj":
+            print("Error! According to the name, the did {0} is already tarballed with the new algorithm".format(did))
+            return(True)
+
+        # define relevant names
+        scope, dataset = did.split(':')
+        dataset_tar = dataset+'.tarballj'
+        hash = did.split('-')[-1]
+        dtype = did.split('-')[0].split(':')[-1]
+        number = int(did.split(':')[0].split('_')[-1])
+
+        print("Tarballing did {0} from {1} to {2}".format(did,from_rse,to_rse))
+#        print("Run number: {0}".format(number))
+#        print("Data type: {0}".format(dtype))
+#        print("Hash: {0}".format(hash))
+
+        # tarball only specific data types
+#        if dtype not in ["raw_records","raw_records_mv","raw_records_nv","raw_records_aqmon"]:
+#            print("Error! This data type cannot be tarballed because usually it has very few files")
+#            return True
+
+        # check if the tarball rule already exists in any rse
+        tarballrule_exists_already = False
+        rules = list(self.rucio_client.list_did_rules(scope, dataset_tar))
+        if len(rules)>0:
+            print("Error! The tarball version of this did exists already. I cannot start another tarballing")
+            return True
+            
+
+        # check if the rule exists and it is present in from_rse
+        rule_is_ok = False
+        nfiles = 0
+        rules = list(self.rucio_client.list_did_rules(scope, dataset))
+        rule_id = 0
+        for rule in rules:
+            if rule['rse_expression']==from_rse:
+#                print(rule['rse_expression'],rule['state'],rule['id'],rule['locks_ok_cnt'])
+                if rule['state']=='OK':
+                    rule_is_ok = True
+                    nfiles = rule['locks_ok_cnt']
+                    rule_id = rule['id']
+        if not rule_is_ok:
+            print("Error! Rule is not OK. Tarballing cannot be done")
+            return True
+
+        if nfiles==0:
+            print("Error! Rule has no files. Tarballing cannot be done")
+            return True
+
+        if nfiles==1:
+            print("Warning! Rule is OK but there is only the metadata. Tarballing cannot be done")
+            return True
+
+        if nfiles==2:
+            print("Warning! Rule is OK but there is only one chunk. Tarballing will not be done")
+            return True
+ 
+        print("Rule is OK, the number of files is {0}, its ID is {1}".format(nfiles,rule_id))
+
+        if self.test:
+            print("Test completed")
+            return True
+
+#        return
+
+        # prestage rule
+        self.bring_online(did,from_rse)
+
+        # download rule
+        download(number,dtype,hash,rse=from_rse,location=self.working_path,tries=10)
+
+        # create the directory that will contain the new dataset
+        filename = did.replace(':', '-')
+        filename = filename.replace('xnt_', '')
+        path_to_tar = os.path.join(self.working_path,filename)
+        path_to_upload = path_to_tar+'.tarj'
+        os.mkdir(path_to_upload)
+
+        # check if the number of downloaded files corresponds to the ones declared by Rucio
+        downloaded_files = os.listdir(path_to_tar)
+        #print(len(downloaded_files),nfiles)
+        if len(downloaded_files)!=nfiles:
+            print("Error! The number of downloaded files does not correspond to the one declared by Rucio. Tarballing is stop")            
+            return False
+
+        # tarball the rule excluding the metadata
+        tar_filename = os.path.join(path_to_upload,dataset+'.tarj')
+        print("Creating tarball {0}".format(tar_filename))
+        tar_file = tarfile.open(tar_filename,"w")
+        for filetoadd in sorted(downloaded_files):
+            filetoadd_with_path = os.path.join(path_to_tar, filetoadd)
+            tar_file.add(filetoadd_with_path,arcname=filetoadd)
+        tar_file.close()
+
+        # (deprecated, we don't need to copy the metadata to upload it, we just need to attach the one already existing in Rucio) copy the metadata in the path to upload
+###        metadata_filename = os.path.join(self.working_path,filename,dataset+'-metadata.json')
+###        shutil.copy(metadata_filename, path_to_upload)
+
+        # remove the downloaded directory
+        print("Removing directory {0}".format(path_to_tar))
+        shutil.rmtree(path_to_tar)
+
+        # don't uncomment this line. creating the scope should not needed in normal situations since the scope already exists
+        # self.rucio_client.add_scope(account='production', scope=scope)
+
+        # upload rule
+        print("Uploading the rule {0}".format(did))
+        upload_dict = dict(path=path_to_upload,
+                           rse=to_rse,
+                           lifetime=None,
+                           did_scope=scope,
+                           dataset_scope=scope,
+                           dataset_name=dataset_tar,
+                           )
+        self.upload_client.upload([upload_dict])
+
+        # attach the already existing metadata to the new, tarball, did
+#        print("Attaching the already existing metadata to the rule {0}".format(did))
+#        metadata_did = []
+#        metadata_did.append(dict(scope=scope, name=dataset+'-metadata.json'))
+#        self.did_client.attach_dids(scope,dataset_tar,metadata_did,rse=to_rse)
+
+        # don't uncomment this line. Not needed except for very exceptional cases
+        #os.system("rucio add-rule "+scope+":"+dataset_tar+" 1 "+to_rse) # not needed
+
+        # update database with a new data entry starting with the original did
+        self.add_db_rule_tar(did,from_rse,to_rse)
+
+        # remove from the RSE and from database the non-tarball data entry
+        print("Removing the rule {0} from {1} and from the database".format(did,from_rse))
+        self.delete_rule(did,from_rse)
+
+        # remove the downloaded directory
+        print("Removing the tar directory {0}".format(path_to_upload))
+        shutil.rmtree(path_to_upload)
+
+        return True
+
+
+
+    def tarball_old(self,did,from_rse,to_rse):
+
+        if self.test:
+            print("Test starts")
+
+        # check from the name if the rule is already tarballed
+        tar_suffix = did.split('.')[-1]
         if tar_suffix == "tarball":
             print("Error! According to the name, the rule {0} is already tarballed".format(did))
             return(True)
