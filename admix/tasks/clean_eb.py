@@ -295,7 +295,8 @@ class CleanEB():
                             hash = did.split('-')[-1]
                             files = list_file_replicas(number, dtype, hash, "LNGS_USERDISK")
                             for file in files:
-                                os.remove(file)
+                                if os.path.exists(file):
+                                    os.remove(file)
                             helper.global_dictionary['logger'].Info('\t==> Run {0}, data type {1}. Deleted data from LNGS_USERDISK disk'.format(number,dtype))
 
                             self.db.RemoveDatafield(run['_id'],datum)
