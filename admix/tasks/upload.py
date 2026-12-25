@@ -15,6 +15,7 @@ from admix.interfaces.rucio_summoner import RucioSummoner
 from admix.utils import make_did
 from admix.utils.list_file_replicas import list_file_replicas
 import pymongo
+import tarfile
 
 @Collector
 class Upload():
@@ -55,6 +56,10 @@ class Upload():
         # Choose where is the main path of data to be upload
         self.DATADIR = helper.get_hostconfig()['path_data_to_upload']
 
+        # Choose where tarball have to be created
+        self.TARDIR = helper.get_hostconfig()['path_tarball_data']
+        self.TARBALLING = helper.get_hostconfig()['activate_tarballing']
+        
         #Init the runDB
         self.db = ConnectMongoDB()
 
@@ -148,12 +153,10 @@ class Upload():
 
 
     def run(self,*args, **kwargs):
-#        helper.global_dictionary['logger'].Info(f'Run task {self.__class__.__name__}')
 
         # Get a new dataset to upload
         id_to_upload, datum = self.get_dataset_to_upload_from_manager()
         if id_to_upload == 0:
-#            helper.global_dictionary['logger'].Info('\t==> No data type available to upload')
             return 0
 
         # Get the run
@@ -169,6 +172,7 @@ class Upload():
         file = datum['location'].split('/')[-1]
         hash = file.split('-')[-1]
         did = make_did(number, dtype, hash)
+        file_count = datum['file_count']
         eb = datum['host'].split('.')[0]
         helper.global_dictionary['logger'].Info('\t==> Screen {0}. Uploading did {1} from host {2}'.format(screen,did,eb))
 
@@ -204,10 +208,39 @@ class Upload():
         # Building the full path of data to upload
         upload_path = os.path.join(self.DATADIR, eb, file)
 
+        # If it's a dataset who has to go to tapes, start the tarballing
+        dotarball = False
+        if dtype in self.RAW_RECORDS_TPC_TYPES+self.RAW_RECORDS_MV_TYPES+self.RAW_RECORDS_NV_TYPES and self.TARBALLING==1:
+            dotarball = True
+
+        if dotarball:
+            scope, dataset = did.split(':')
+#            dataset_tar = dataset+'.tarball'
+            helper.global_dictionary['logger'].Info('\t==> Screen {0}. Tarballing did {1}'.format(screen,did))
+            # check if the real number of files corresponds to the declared number in the DB
+            files_to_upload = os.listdir(upload_path)
+            if len(files_to_upload)!=file_count:
+                helper.global_dictionary['logger'].Info('\t==> Screen {0}. Error! Mismatch on number of files did {1}: listdir says {2} and DB says {3}. Forces to stop'.format(screen,did,len(files_to_upload),file_count))
+                exit()
+            path_to_upload = os.path.join(self.TARDIR,file+'.tarj')
+            os.mkdir(path_to_upload)
+            tar_filename = os.path.join(path_to_upload,dataset+'.tarj')
+            tar_file = tarfile.open(tar_filename,"w")
+            for filetoadd in sorted(files_to_upload):
+                filetoadd_with_path = os.path.join(upload_path, filetoadd)
+                tar_file.add(filetoadd_with_path,arcname=filetoadd)
+            tar_file.close()
+            did = did+'tarballj'
+            upload_path = path_to_upload
+        
         # Finally, start uploading with Rucio
         result = self.rc.Upload(did, upload_path, self.UPLOAD_TO, lifetime=None)
         helper.global_dictionary['logger'].Info('\t==> Screen {0}. Uploading did {1} from host {2} done'.format(screen,did,eb))
 
+        if dotarball:
+            if 'tarj' in upload_path:
+                shutil.rmtree(upload_path)
+        
         # Wait for 10 seconds
         time.sleep(10)
   
